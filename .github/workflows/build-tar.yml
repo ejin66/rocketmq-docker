@@ -1,0 +1,43 @@
+name: build rocketmq 5.5.1 tar artifact
+on:
+  workflow_dispatch:  # 网页手动触发，最适合你
+    inputs:
+      rmq_version:
+        description: RocketMQ version
+        default: "5.5.1"
+      base_img:
+        description: base image alpine / centos
+        default: "alpine"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v4
+
+      - name: Build image by official script
+        working-directory: image-build
+        run: |
+          chmod +x build-image.sh
+          ./build-image.sh ${{ inputs.rmq_version }} ${{ inputs.base_img }}
+          docker images
+
+      - name: Export tar.gz
+        run: |
+          # 脚本输出镜像名一般是 apacherocketmq/rocketmq:${VER}-${BASE}
+          IMG="apacherocketmq/rocketmq:${{ inputs.rmq_version }}-${{ inputs.base_img }}"
+          docker save "$IMG" | gzip > rocketmq-${{ inputs.rmq_version }}-${{ inputs.base_img }}.tar.gz
+          sha256sum rocketmq-*.tar.gz > SHA256SUMS
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: rocketmq-5.5.1-image
+          path: |
+            rocketmq-*.tar.gz
+            SHA256SUMS
+          retention-days: 14
