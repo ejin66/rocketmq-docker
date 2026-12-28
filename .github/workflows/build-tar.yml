@@ -1,13 +1,13 @@
 name: build rocketmq 5.5.1 tar artifact
 on:
-  workflow_dispatch:  # 网页手动触发，最适合你
+  workflow_dispatch:
     inputs:
       rmq_version:
         description: RocketMQ version
         default: "5.5.1"
       base_img:
-        description: base image alpine / centos
-        default: "alpine"
+        description: base image alpine / ubuntu
+        default: "ubuntu"
 
 permissions:
   contents: read
@@ -22,16 +22,24 @@ jobs:
       - name: Build image by official script
         working-directory: image-build
         run: |
+          set -e
           chmod +x build-image.sh
           ./build-image.sh ${{ inputs.rmq_version }} ${{ inputs.base_img }}
           docker images
+          IMG_ID=$(docker images --filter "reference=*rocketmq*" --format "{{.ID}}" | head -1)
+          if [ -z "$IMG_ID" ]; then
+            echo "::error::No rocketmq image found after build"
+            exit 1
+          fi
+          echo "IMG_ID=$IMG_ID" >> $GITHUB_ENV
 
       - name: Export tar.gz
         run: |
-          # 脚本输出镜像名一般是 apacherocketmq/rocketmq:${VER}-${BASE}
-          IMG="apacherocketmq/rocketmq:${{ inputs.rmq_version }}-${{ inputs.base_img }}"
-          docker save "$IMG" | gzip > rocketmq-${{ inputs.rmq_version }}-${{ inputs.base_img }}.tar.gz
+          OUT=rocketmq-${{ inputs.rmq_version }}-${{ inputs.base_img }}.tar
+          docker save "${{ env.IMG_ID }}" -o "$OUT"
+          gzip "$OUT"
           sha256sum rocketmq-*.tar.gz > SHA256SUMS
+          ls -lh rocketmq-*.tar.gz SHA256SUMS
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
