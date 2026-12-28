@@ -1,51 +1,74 @@
-name: build rocketmq 5.5.1 tar artifact
+name: docker-publish
+
 on:
   workflow_dispatch:
     inputs:
-      rmq_version:
-        description: RocketMQ version
+      version:
+        description: "RocketMQ version, e.g. 5.5.1"
         default: "5.5.1"
-      base_img:
-        description: base image alpine / ubuntu
-        default: "ubuntu"
+
+env:
+  IMAGE_NAME: apache/rocketmq
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout repo
+      - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Build image by official script
-        working-directory: image-build
+      - name: Pick version
         run: |
-          set -e
-          chmod +x build-image.sh
-          ./build-image.sh ${{ inputs.rmq_version }} ${{ inputs.base_img }}
-          docker images
-          IMG_ID=$(docker images --filter "reference=*rocketmq*" --format "{{.ID}}" | head -1)
-          if [ -z "$IMG_ID" ]; then
-            echo "::error::No rocketmq image found after build"
-            exit 1
+          V="${{ github.event.inputs.version }}"
+          echo "VER=$V" >> $GITHUB_ENV
+
+      - name: Check if release tag exists
+        id: check-tag
+        run: |
+          TAG="rocketmq-${{ env.VER }}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "exists=true" >> $GITHUB_ENV
+          else
+            echo "exists=false" >> $GITHUB_ENV
           fi
-          echo "IMG_ID=$IMG_ID" >> $GITHUB_ENV
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Export tar.gz
-        run: |
-          OUT=rocketmq-${{ inputs.rmq_version }}-${{ inputs.base_img }}.tar
-          docker save "${{ env.IMG_ID }}" -o "$OUT"
-          gzip "$OUT"
-          sha256sum rocketmq-*.tar.gz > SHA256SUMS
-          ls -lh rocketmq-*.tar.gz SHA256SUMS
+      - name: Set up Docker Buildx
+        if: env.exists == 'false'
+        uses: docker/setup-buildx-action@4d04d5d9486b7bd6fa91e7baf45bbb4f8b9deedd
 
-      - name: Upload artifact
-        uses: actions/upload-artifact@v4
+      - name: Build and export docker tar (amd64 only)
+        if: env.exists == 'false'
+        id: build-export
+        uses: docker/build-push-action@bcafcacb16a39f128d818304e6c9c0c18556b85f
         with:
-          name: rocketmq-5.5.1-image
-          path: |
-            rocketmq-*.tar.gz
-            SHA256SUMS
-          retention-days: 14
+          context: "{{defaultContext}}:image-build"
+          file: Dockerfile-ubuntu
+          platforms: linux/amd64
+          pull: true
+          push: false
+          outputs: type=docker,dest=./rocketmq-${{ env.VER }}-ubuntu-amd64.tar
+          build-args: version=${{ env.VER }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Generate checksum
+        if: env.exists == 'false'
+        run: |
+          sha256sum rocketmq-${{ env.VER }}-ubuntu-amd64.tar > SHA256SUMS
+          ls -lh rocketmq-*.tar SHA256SUMS
+
+      - name: Create GitHub Release
+        if: env.exists == 'false'
+        run: |
+          TAG="rocketmq-${{ env.VER }}"
+          gh release create "$TAG" \
+            --title "RocketMQ ${{ env.VER }} ubuntu amd64 docker tar" \
+            --notes "Auto built from rocketmq-docker workflow, amd64 only, docker load ready" \
+            rocketmq-${{ env.VER }}-ubuntu-amd64.tar SHA256SUMS
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
